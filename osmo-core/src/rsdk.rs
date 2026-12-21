@@ -252,6 +252,35 @@ pub fn gps_payload(fix: &GpsFix) -> Result<[u8; 48], Error> {
     Ok(p)
 }
 
+/// Capture modes accepted by `0x1d/0x04`. Only `Video` and `Photo` come from a source that tried them
+/// (a third-party Action 4/5 script); the rest are listed there as untested.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    SlowMotion = 0x00,
+    Video = 0x01,
+    Timelapse = 0x02,
+    Photo = 0x05,
+    Hyperlapse = 0x0A,
+    LowLight = 0x28,
+}
+
+/// `[device_id u32][0 = start, 1 = stop][4 zero bytes]`.
+pub fn record_payload(device_id: u32, start: bool) -> [u8; 9] {
+    let mut p = [0u8; 9];
+    p[..4].copy_from_slice(&device_id.to_le_bytes());
+    p[4] = u8::from(!start);
+    p
+}
+
+/// `[device_id u32][mode][01 47 39 36]`; the trailing four bytes are constant in the reference.
+pub fn mode_payload(device_id: u32, mode: Mode) -> [u8; 9] {
+    let mut p = [0u8; 9];
+    p[..4].copy_from_slice(&device_id.to_le_bytes());
+    p[4] = mode as u8;
+    p[5..].copy_from_slice(&[0x01, 0x47, 0x39, 0x36]);
+    p
+}
+
 /// Stable identity used by the camera to remember R-SDK controller approval.
 #[derive(Clone, Copy)]
 pub struct Identity {
@@ -300,6 +329,7 @@ fn camera_status(p: &[u8]) -> Option<CameraStatus> {
 
 /// An approved R-SDK connection; caller supplies fresh GPS fixes and polls for camera messages.
 pub struct Session<'a> {
+    device_id: u32,
     link: &'a mut dyn BleLink,
     decoder: Reassembler,
     pending: VecDeque<Frame>,
@@ -351,6 +381,18 @@ impl Session<'_> {
         self.send(0, 0x17, 0, &payload, seq)
     }
 
+    /// Start or stop recording (`0x1d/0x03`). The reply only acks; watch `poll` for the new `state`.
+    pub fn record(&mut self, start: bool) -> Result<(), SessionError> {
+        let seq = self.next_seq();
+        self.send(0x1d, 3, 0, &record_payload(self.device_id, start), seq)
+    }
+
+    /// Switch the capture mode (`0x1d/0x04`, see [`Mode`]).
+    pub fn set_mode(&mut self, mode: Mode) -> Result<(), SessionError> {
+        let seq = self.next_seq();
+        self.send(0x1d, 4, 0, &mode_payload(self.device_id, mode), seq)
+    }
+
     /// Receive a camera status push for up to `wait`. Other frames are consumed silently.
     pub fn poll(&mut self, wait: Duration) -> Result<Option<CameraStatus>, SessionError> {
         let end = Instant::now() + wait;
@@ -395,6 +437,7 @@ pub fn connect<'a>(
         return Err(SessionError::Cancelled);
     }
     let mut session = Session {
+        device_id: identity.device_id,
         link,
         decoder: Reassembler::default(),
         pending: VecDeque::new(),
@@ -443,5 +486,25 @@ pub fn connect<'a>(
         session.send(0x1d, 5, 0, &status_subscription(3, 20), seq)?;
         session.last_subscription = Instant::now();
         return Ok(session);
+    }
+}
+
+#[cfg(test)]
+mod remote_tests {
+    use super::*;
+
+    #[test]
+    fn record_payload_is_id_then_zero_to_start_one_to_stop() {
+        assert_eq!(record_payload(0x12345678, true), [0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0, 0]);
+        assert_eq!(record_payload(0x12345678, false)[4], 1);
+    }
+
+    #[test]
+    fn mode_payload_carries_mode_byte_and_constant_tail() {
+        assert_eq!(
+            mode_payload(1, Mode::Photo),
+            [1, 0, 0, 0, 0x05, 0x01, 0x47, 0x39, 0x36]
+        );
+        assert_eq!(mode_payload(1, Mode::Video)[4], 0x01);
     }
 }
