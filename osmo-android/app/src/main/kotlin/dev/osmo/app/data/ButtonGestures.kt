@@ -18,8 +18,9 @@ sealed class ButtonAction(val id: String, val label: String) {
     data class SetMode(val mode: RemoteMode) : ButtonAction("mode_${mode.name}", "Switch to ${modeLabel(mode)}")
 
     companion object {
-        val all: List<ButtonAction> = listOf(ToggleRecord, StartRecording, StopRecording, NextMode, PrevMode) +
-            RemoteMode.entries.map { SetMode(it) }
+        // A getter, not a val: a val here is built while the sealed class initialises and captures null objects.
+        val all: List<ButtonAction>
+            get() = listOf(ToggleRecord, StartRecording, StopRecording, NextMode, PrevMode) + RemoteMode.entries.map { SetMode(it) }
 
         fun fromId(id: String): ButtonAction? = all.firstOrNull { it.id == id }
     }
