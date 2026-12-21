@@ -23,7 +23,9 @@ jobs:
       - run: cargo install cargo-ndk --locked
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
-      - uses: android-actions/setup-android@v3
+      # The runner image already has the Android SDK; setup-android fails replacing its sdkmanager.
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Build native library and Kotlin bindings
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
