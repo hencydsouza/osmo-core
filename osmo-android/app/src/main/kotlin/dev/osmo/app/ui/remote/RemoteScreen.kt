@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,9 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement.spacedBy
@@ -35,9 +31,11 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.FilledIconToggleButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -123,17 +121,21 @@ private fun Controls(remote: RemoteControl, s: RemoteState.Connected) {
     val photo = status?.mode == MODE_PHOTO
     val secs = status?.recordSeconds?.toInt() ?: 0
 
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+    // Connected button group (M3 Expressive): pick what the camera captures. Locked while recording.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         listOf(RemoteMode.VIDEO to ("Video" to Icons.Filled.Videocam), RemoteMode.PHOTO to ("Photo" to Icons.Filled.PhotoCamera))
             .forEachIndexed { i, (mode, label) ->
                 val selected = if (mode == RemoteMode.PHOTO) photo else status?.mode == MODE_VIDEO
-                SegmentedButton(
-                    selected = selected,
-                    onClick = { haptic.performHapticFeedback(HapticFeedbackType.ContextClick); remote.send(RemoteCommand.SetMode(mode)) },
+                ToggleButton(
+                    checked = selected,
+                    onCheckedChange = { haptic.performHapticFeedback(HapticFeedbackType.ContextClick); remote.send(RemoteCommand.SetMode(mode)) },
                     enabled = !recording,
-                    shape = SegmentedButtonDefaults.itemShape(i, 2),
-                    icon = { Icon(label.second, null, Modifier.size(SegmentedButtonDefaults.IconSize)) },
-                ) { Text(label.first) }
+                    modifier = Modifier.weight(1f),
+                    shapes = if (i == 0) ButtonGroupDefaults.connectedLeadingButtonShapes() else ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                ) {
+                    Icon(label.second, null, Modifier.size(ToggleButtonDefaults.IconSize))
+                    Text(label.first, Modifier.padding(start = ToggleButtonDefaults.IconSpacing))
+                }
             }
     }
 
@@ -144,21 +146,28 @@ private fun Controls(remote: RemoteControl, s: RemoteState.Connected) {
         modifier = Modifier.padding(top = 24.dp),
     )
 
-    val container = if (recording) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primary
-    val content = if (recording) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimary
-    Box(
-        Modifier.padding(vertical = 16.dp).size(176.dp).background(container, CircleShape).clickable(
-            enabled = status != null,
-        ) {
+    // Toggle icon button, extra large (M3 Expressive): round while idle, morphs to square while recording.
+    val size = IconButtonDefaults.extraLargeContainerSize()
+    FilledIconToggleButton(
+        checked = recording,
+        onCheckedChange = {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             remote.send(if (recording) RemoteCommand.StopRecording else RemoteCommand.StartRecording)
         },
-        contentAlignment = Alignment.Center,
+        enabled = status != null,
+        modifier = Modifier.padding(vertical = 16.dp).size(size.width, size.height),
+        shape = IconButtonDefaults.extraLargeRoundShape,
+        colors = IconButtonDefaults.filledIconToggleButtonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            checkedContainerColor = MaterialTheme.colorScheme.errorContainer,
+            checkedContentColor = MaterialTheme.colorScheme.onErrorContainer,
+        ),
     ) {
         Icon(
             when { recording -> Icons.Filled.Stop; photo -> Icons.Filled.PhotoCamera; else -> Icons.Filled.FiberManualRecord },
             if (recording) "Stop recording" else if (photo) "Take photo" else "Start recording",
-            Modifier.size(80.dp), tint = content,
+            Modifier.size(IconButtonDefaults.extraLargeIconSize),
         )
     }
 
