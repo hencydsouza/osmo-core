@@ -4,7 +4,13 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+    paths-ignore: ["docs/**", "**.md"]
   workflow_dispatch:
+
+# A newer push to the same PR supersedes the older run; branch and tag runs always finish.
+concurrency:
+  group: sdk-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -28,7 +34,6 @@ jobs:
       - run: cargo test --workspace
 
   macos:
-    needs: rust
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,7 +45,6 @@ jobs:
         with: { name: osmo-sdk-macos, path: dist/macos }
 
   android:
-    needs: rust
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +54,8 @@ jobs:
       - run: cargo install cargo-ndk --locked
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { cache-read-only: "${{ github.event_name == 'pull_request' }}" }
       - run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           scripts/build-sdk-android.sh
@@ -57,24 +63,50 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: AVD cache
+        uses: actions/cache@v4
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-34-x86_64
+      - name: Create the AVD and a boot snapshot (cache miss only)
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: false
+          script: echo "Generated AVD snapshot for caching."
       - name: Instrumented tests on an x86_64 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
           script: cd sdk-tests/android && ./gradlew :sdk:connectedDebugAndroidTest
       - uses: actions/upload-artifact@v4
         with: { name: osmo-sdk-android, path: dist/android }
 
   windows:
-    needs: rust
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p osmo-ffi
+      - uses: actions/cache@v4
+        id: bindgen-cs
+        with:
+          path: ~/.cargo/bin/uniffi-bindgen-cs.exe
+          key: uniffi-bindgen-cs-v0.9.1+v0.28.3-windows
       - run: cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.9.1+v0.28.3
+        if: steps.bindgen-cs.outputs.cache-hit != 'true'
         continue-on-error: true
       - run: uniffi-bindgen-cs --library target/release/osmo_ffi.dll --out-dir dist/windows
         continue-on-error: true
@@ -85,7 +117,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, android, windows]
+    needs: [rust, macos, android, windows]
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
