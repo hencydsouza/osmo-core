@@ -495,7 +495,10 @@ mod remote_tests {
 
     #[test]
     fn record_payload_is_id_then_zero_to_start_one_to_stop() {
-        assert_eq!(record_payload(0x12345678, true), [0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            record_payload(0x12345678, true),
+            [0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0, 0]
+        );
         assert_eq!(record_payload(0x12345678, false)[4], 1);
     }
 

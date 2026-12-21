@@ -907,19 +907,28 @@ fn remote_cmd(action: RemoteAction, device: Option<String>) -> Result<(), String
         interrupted.load(Ordering::SeqCst)
     })?;
     let camera = found.ok_or("no matching camera found: is it on and awake? try `osmo scan`")?;
-    eprintln!("Connecting to {} ...", camera.name.as_deref().unwrap_or(&camera.id));
+    eprintln!(
+        "Connecting to {} ...",
+        camera.name.as_deref().unwrap_or(&camera.id)
+    );
     let mut link = ble_btleplug::connect_rsdk(rt, &camera)?;
     let random = osmo_core::duml::commands::new_install_identity();
     let challenge = u16::from_str_radix(&random[..4], 16)
         .map_err(|_| "could not create R-SDK challenge")?
         % 10_000;
     eprintln!("Waiting for R-SDK approval; approve on the camera if prompted ...");
-    let mut session = osmo_core::rsdk::connect(&mut link, identity, challenge, Duration::from_secs(40), &|| {
-        interrupted.load(Ordering::SeqCst)
-    })
+    let mut session = osmo_core::rsdk::connect(
+        &mut link,
+        identity,
+        challenge,
+        Duration::from_secs(40),
+        &|| interrupted.load(Ordering::SeqCst),
+    )
     .map_err(|e| e.to_string())?;
     remember_camera(&camera);
-    let before = session.poll(Duration::from_secs(3)).map_err(|e| e.to_string())?;
+    let before = session
+        .poll(Duration::from_secs(3))
+        .map_err(|e| e.to_string())?;
     eprintln!("before: {before:?}");
     match action {
         RemoteAction::Start => session.record(true),
@@ -933,7 +942,10 @@ fn remote_cmd(action: RemoteAction, device: Option<String>) -> Result<(), String
     let end = Instant::now() + Duration::from_secs(8);
     let mut last = before;
     while !interrupted.load(Ordering::SeqCst) && (watch || Instant::now() < end) {
-        if let Some(s) = session.poll(Duration::from_millis(500)).map_err(|e| e.to_string())? {
+        if let Some(s) = session
+            .poll(Duration::from_millis(500))
+            .map_err(|e| e.to_string())?
+        {
             if last.as_ref() != Some(&s) {
                 println!("{s:?}");
                 last = Some(s);
