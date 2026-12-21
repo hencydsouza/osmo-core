@@ -824,3 +824,135 @@ pub fn run_gps_sync(
         Ok(())
     })
 }
+
+// ---------------------------------------------------------------------------------------------
+// Remote control (R-SDK over BLE): record, mode, live status
+// ---------------------------------------------------------------------------------------------
+
+/// Capture modes the remote can switch to. Video and Photo are live-verified on an Action 4; the rest are not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RemoteMode {
+    Video,
+    Photo,
+    SlowMotion,
+    Timelapse,
+    Hyperlapse,
+    LowLight,
+}
+
+impl From<RemoteMode> for osmo_core::rsdk::Mode {
+    fn from(m: RemoteMode) -> Self {
+        use osmo_core::rsdk::Mode;
+        match m {
+            RemoteMode::Video => Mode::Video,
+            RemoteMode::Photo => Mode::Photo,
+            RemoteMode::SlowMotion => Mode::SlowMotion,
+            RemoteMode::Timelapse => Mode::Timelapse,
+            RemoteMode::Hyperlapse => Mode::Hyperlapse,
+            RemoteMode::LowLight => Mode::LowLight,
+        }
+    }
+}
+
+/// One thing the user asked the remote to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RemoteCommand {
+    StartRecording,
+    StopRecording,
+    SetMode { mode: RemoteMode },
+}
+
+/// What the camera last reported.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RemoteStatus {
+    /// Raw mode byte (1 video, 5 photo).
+    pub mode: u8,
+    /// Raw state byte. On an Action 4: 1 idle, 3 recording.
+    pub state: u8,
+    pub recording: bool,
+    pub record_seconds: u32,
+    pub battery_percent: Option<u8>,
+}
+
+/// The app's side of a remote run.
+#[uniffi::export(with_foreign)]
+pub trait RemoteController: Send + Sync {
+    /// The next queued command, or `None`. Polled about every 100 ms; return each command once.
+    fn next_command(&self) -> Option<RemoteCommand>;
+    /// True once the user stopped the remote; the run ends.
+    fn stopped(&self) -> bool;
+    /// Called when the camera's mode, state, timer or battery changes.
+    fn on_status(&self, status: RemoteStatus);
+    /// Progress notes: "approved", "sent start".
+    fn on_event(&self, message: String);
+}
+
+/// Hold an approved R-SDK link and run commands until `controller.stopped()`. Blocks, so run it on a background
+/// thread. `link` must be connected WITHOUT arming pairing, like `run_gps_sync`. Reuse the identity from
+/// `new_gps_identity`: the camera remembers the approval against it, so GPS and remote share one approval.
+#[uniffi::export]
+pub fn run_remote(
+    link: Arc<dyn BleLink>,
+    identity: GpsIdentity,
+    controller: Arc<dyn RemoteController>,
+) -> Result<(), OsmoError> {
+    guarded(|| {
+        let mac: [u8; 6] = identity
+            .mac
+            .as_slice()
+            .try_into()
+            .map_err(|_| OsmoError::Refused {
+                detail: "identity needs a 6-byte mac".into(),
+            })?;
+        let id = osmo_core::rsdk::Identity {
+            device_id: identity.device_id,
+            mac,
+        };
+        let challenge = u16::from_str_radix(&ble_identity_hex()[..4], 16).unwrap_or(0) % 10_000;
+        let mut adapter = LinkAdapter(link);
+        let ctl = controller.clone();
+        let ble_err = |e: osmo_core::rsdk::SessionError| OsmoError::Ble {
+            detail: e.to_string(),
+        };
+        let mut session = osmo_core::rsdk::connect(
+            &mut adapter,
+            id,
+            challenge,
+            Duration::from_secs(40),
+            &move || ctl.stopped(),
+        )
+        .map_err(|e| match e {
+            osmo_core::rsdk::SessionError::Cancelled => OsmoError::Cancelled {
+                detail: e.to_string(),
+            },
+            other => ble_err(other),
+        })?;
+        controller.on_event("approved".into());
+        let mut last: Option<RemoteStatus> = None;
+        while !controller.stopped() {
+            while let Some(cmd) = controller.next_command() {
+                match cmd {
+                    RemoteCommand::StartRecording => session.record(true),
+                    RemoteCommand::StopRecording => session.record(false),
+                    RemoteCommand::SetMode { mode } => session.set_mode(mode.into()),
+                }
+                .map_err(ble_err)?;
+                controller.on_event(format!("sent {cmd:?}"));
+            }
+            if let Some(st) = session.poll(Duration::from_millis(100)).map_err(ble_err)? {
+                let status = RemoteStatus {
+                    mode: st.mode,
+                    state: st.state,
+                    recording: st.state == 3,
+                    record_seconds: u32::from(st.record_seconds),
+                    battery_percent: st.battery_percent,
+                };
+                if last.as_ref() != Some(&status) {
+                    controller.on_status(status.clone());
+                    last = Some(status);
+                }
+            }
+        }
+        Ok(())
+    })
+}

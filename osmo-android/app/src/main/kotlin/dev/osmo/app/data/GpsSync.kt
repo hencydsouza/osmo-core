@@ -34,7 +34,8 @@ class GpsSync(private val app: Application, private val repo: CameraRepository) 
     @Volatile private var stopFlag = false
     @Volatile private var thread: Thread? = null
 
-    private fun identity(): GpsIdentity {
+    /** Shared with the remote: the camera remembers one approval per identity. */
+    fun identity(): GpsIdentity {
         val id = prefs.getLong("id", 0L).toUInt()
         val mac = prefs.getString("mac", null)
         if (id != 0u && mac != null && mac.length == 12) {
