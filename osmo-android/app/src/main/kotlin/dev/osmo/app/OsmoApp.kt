@@ -9,4 +9,5 @@ class OsmoApp : Application() {
     val remote: dev.osmo.app.data.RemoteControl by lazy {
         dev.osmo.app.data.RemoteControl(this, repo, { gps.identity() }, { if (gps.running) "GPS sync is using the camera's Bluetooth. Stop it first." else null })
     }
+    val buttons: dev.osmo.app.data.RemoteButtons by lazy { dev.osmo.app.data.RemoteButtons(this, remote) }
 }
