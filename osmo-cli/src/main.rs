@@ -87,6 +87,13 @@ enum Cmd {
         #[arg(long)]
         device: Option<String>,
     },
+    /// Remote control over Bluetooth (R-SDK): start/stop recording, switch mode, or watch live status.
+    Remote {
+        action: RemoteAction,
+        /// Camera identifier or name (defaults to the last paired camera).
+        #[arg(long)]
+        device: Option<String>,
+    },
     /// Start an RTMP livestream over Bluetooth. Set OSMO_RTMP_URL in .env; Ctrl-C sends stop.
     Stream {
         /// Camera identifier or name (defaults to the last paired camera).
@@ -875,11 +882,84 @@ fn pair_cmd(
     Ok(())
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum RemoteAction {
+    Start,
+    Stop,
+    Video,
+    Photo,
+    Watch,
+}
+
+// shortcut: duplicates gps_cmd's connect block; fold into one helper when a third R-SDK command appears.
+fn remote_cmd(action: RemoteAction, device: Option<String>) -> Result<(), String> {
+    use osmo_core::rsdk::Mode;
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let flag = interrupted.clone();
+    ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))
+        .map_err(|e| format!("could not install stop handler: {e}"))?;
+    let identity =
+        config::load_or_create_rsdk_identity().map_err(|e| format!("R-SDK identity: {e}"))?;
+    let rt = Arc::new(Runtime::new().map_err(|e| e.to_string())?);
+    let adapter = ble_btleplug::adapter(&rt)?;
+    let wanted = device.or_else(config::last_device);
+    let found = ble_btleplug::find_camera(&rt, &adapter, wanted.as_deref(), 3, &|| {
+        interrupted.load(Ordering::SeqCst)
+    })?;
+    let camera = found.ok_or("no matching camera found: is it on and awake? try `osmo scan`")?;
+    eprintln!(
+        "Connecting to {} ...",
+        camera.name.as_deref().unwrap_or(&camera.id)
+    );
+    let mut link = ble_btleplug::connect_rsdk(rt, &camera)?;
+    let random = osmo_core::duml::commands::new_install_identity();
+    let challenge = u16::from_str_radix(&random[..4], 16)
+        .map_err(|_| "could not create R-SDK challenge")?
+        % 10_000;
+    eprintln!("Waiting for R-SDK approval; approve on the camera if prompted ...");
+    let mut session = osmo_core::rsdk::connect(
+        &mut link,
+        identity,
+        challenge,
+        Duration::from_secs(40),
+        &|| interrupted.load(Ordering::SeqCst),
+    )
+    .map_err(|e| e.to_string())?;
+    remember_camera(&camera);
+    let before = session
+        .poll(Duration::from_secs(3))
+        .map_err(|e| e.to_string())?;
+    eprintln!("before: {before:?}");
+    match action {
+        RemoteAction::Start => session.record(true),
+        RemoteAction::Stop => session.record(false),
+        RemoteAction::Video => session.set_mode(Mode::Video),
+        RemoteAction::Photo => session.set_mode(Mode::Photo),
+        RemoteAction::Watch => Ok(()),
+    }
+    .map_err(|e| e.to_string())?;
+    let watch = matches!(action, RemoteAction::Watch);
+    let end = Instant::now() + Duration::from_secs(8);
+    let mut last = before;
+    while !interrupted.load(Ordering::SeqCst) && (watch || Instant::now() < end) {
+        if let Some(s) = session
+            .poll(Duration::from_millis(500))
+            .map_err(|e| e.to_string())?
+        {
+            if last.as_ref() != Some(&s) {
+                println!("{s:?}");
+                last = Some(s);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn wraps_camera_control(args: &[OsString]) -> bool {
     let arguments = std::iter::once(OsString::from("osmo")).chain(args.iter().cloned());
     match Cli::try_parse_from(arguments) {
         Ok(Cli {
-            cmd: Cmd::Stream { .. } | Cmd::Gps { .. },
+            cmd: Cmd::Stream { .. } | Cmd::Gps { .. } | Cmd::Remote { .. },
             ..
         }) => true,
         Ok(Cli {
@@ -1186,6 +1266,7 @@ fn run() -> Result<(), String> {
             verbose: cli.verbose,
         }),
         Cmd::Gps { device } => gps_cmd(device),
+        Cmd::Remote { action, device } => remote_cmd(action, device),
         Cmd::Ls {
             ip,
             port,
@@ -1320,6 +1401,7 @@ fn run() -> Result<(), String> {
                 | Cmd::WithWifi { .. }
                 | Cmd::Stream { .. }
                 | Cmd::Gps { .. }
+                | Cmd::Remote { .. }
                 | Cmd::Cameras { .. } => {
                     unreachable!("handled above")
                 }
