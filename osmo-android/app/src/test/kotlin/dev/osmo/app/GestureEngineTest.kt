@@ -118,10 +118,20 @@ class GestureEngineTest {
         assertEquals(listOf(Gesture.TAP, Gesture.LONG), r.fired.map { it.gesture })
     }
 
-    @Test fun fourTapsFireWithoutWaiting() {
+    @Test fun fiveTapsFireWithoutWaiting() {
         val r = Rig()
-        repeat(4) { r.tap(PLAY); r.advance(50) }
-        assertEquals(4, r.fired.single().count)
+        repeat(5) { r.tap(PLAY); r.advance(50) }
+        assertEquals(5, r.fired.single().count)
+    }
+
+    @Test fun commonGesturesAreFlaggedAndSafeOnesAreNot() {
+        assertTrue(ButtonCodec.isCommon(Trigger(setOf(PLAY), Gesture.TAP, 1)))
+        assertTrue(ButtonCodec.isCommon(Trigger(setOf(PLAY), Gesture.TAP, 3)))
+        assertTrue(ButtonCodec.isCommon(Trigger(setOf(NEXT), Gesture.TAP, 1)))
+        assertTrue(ButtonCodec.isCommon(Trigger(setOf(PLAY), Gesture.LONG)))
+        assertTrue(!ButtonCodec.isCommon(Trigger(setOf(PLAY), Gesture.TAP, 4)))
+        assertTrue(!ButtonCodec.isCommon(Trigger(setOf(NEXT, PREV), Gesture.TAP)))
+        assertTrue(ButtonCodec.defaults.none { ButtonCodec.isCommon(it.trigger) })
     }
 
     @Test fun codecRoundTripsAndSkipsBrokenLines() {

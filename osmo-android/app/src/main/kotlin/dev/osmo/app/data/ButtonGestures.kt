@@ -96,7 +96,7 @@ class GestureEngine(
         onTrigger(t)
     }
 
-    companion object { const val MAX_TAPS = 4 }
+    companion object { const val MAX_TAPS = 5 }
 }
 
 object ButtonCodec {
@@ -115,13 +115,22 @@ object ButtonCodec {
         if (keys.isEmpty()) null else Binding(Trigger(keys, gesture, count), action)
     }
 
-    // Android key codes: HEADSETHOOK 79, PLAY_PAUSE 85, NEXT 87, PREVIOUS 88, PLAY 126, PAUSE 127.
+    // Android key codes: CALL 5, ENDCALL 6, HEADSETHOOK 79, PLAY_PAUSE 85, STOP 86, NEXT 87, PREVIOUS 88, PLAY 126, PAUSE 127.
+    private val mediaKeys = setOf(5, 6, 79, 85, 86, 87, 88, 126, 127)
+
+    /**
+     * Gestures that music and call apps already use on a headset: one to three taps, or a long press, on a media key.
+     * Binding one means the camera takes it from them while the remote is connected.
+     */
+    fun isCommon(t: Trigger): Boolean = t.keys.size == 1 && t.keys.first() in mediaKeys && (t.gesture == Gesture.LONG || t.count <= 3)
+
+    // Defaults avoid what music and calls use: four or five taps, or two buttons together.
     val defaults = listOf(
-        Binding(Trigger(setOf(85), Gesture.TAP), ButtonAction.ToggleRecord),
-        Binding(Trigger(setOf(79), Gesture.TAP), ButtonAction.ToggleRecord),
-        Binding(Trigger(setOf(126), Gesture.TAP), ButtonAction.StartRecording),
-        Binding(Trigger(setOf(127), Gesture.TAP), ButtonAction.StopRecording),
-        Binding(Trigger(setOf(87), Gesture.TAP), ButtonAction.NextMode),
-        Binding(Trigger(setOf(88), Gesture.TAP), ButtonAction.PrevMode),
+        Binding(Trigger(setOf(85), Gesture.TAP, 4), ButtonAction.ToggleRecord),
+        Binding(Trigger(setOf(79), Gesture.TAP, 4), ButtonAction.ToggleRecord),
+        Binding(Trigger(setOf(85), Gesture.TAP, 5), ButtonAction.NextMode),
+        Binding(Trigger(setOf(79), Gesture.TAP, 5), ButtonAction.NextMode),
+        Binding(Trigger(setOf(87, 88), Gesture.TAP), ButtonAction.ToggleRecord),
+        Binding(Trigger(setOf(87, 88), Gesture.LONG), ButtonAction.NextMode),
     )
 }

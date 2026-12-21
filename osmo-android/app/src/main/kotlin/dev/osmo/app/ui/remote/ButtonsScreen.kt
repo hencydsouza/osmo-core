@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.osmo.app.data.Binding
 import dev.osmo.app.data.ButtonAction
+import dev.osmo.app.data.ButtonCodec
 import dev.osmo.app.data.RemoteButtons
 import dev.osmo.app.data.Trigger
 import dev.osmo.app.data.modeLabel
@@ -81,7 +82,7 @@ fun ButtonsScreen(buttons: RemoteButtons, onBack: () -> Unit) {
                             style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
                         Text(
-                            "If this stays empty when you press, the intercom isn't sending media buttons to the phone.",
+                            "If this stays empty when you press, the intercom isn't sending media buttons to the phone. Anything you haven't set below goes straight on to your music and calls, and the camera steps aside during a call.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
                     }
@@ -97,6 +98,7 @@ fun ButtonsScreen(buttons: RemoteButtons, onBack: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text(RemoteButtons.describe(b.trigger), style = MaterialTheme.typography.titleMedium)
                             Text(b.action.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (ButtonCodec.isCommon(b.trigger)) CommonWarning()
                         }
                         IconButton(onClick = { buttons.setBindings(bindings - b) }) { Icon(Icons.Filled.Delete, "Remove binding") }
                     }
@@ -175,7 +177,10 @@ private fun AddBindingDialog(buttons: RemoteButtons, onDone: (Trigger?, ButtonAc
                     Text("Press the intercom button or buttons the way you want to use them: a tap, several taps, a long press, or two buttons together.")
                 }
             } else {
-                ActionList(action) { action = it }
+                Column(verticalArrangement = spacedBy(8.dp)) {
+                    if (ButtonCodec.isCommon(t)) CommonWarning()
+                    ActionList(action) { action = it }
+                }
             }
         },
         confirmButton = { TextButton(onClick = { onDone(t, action) }, enabled = t != null && action != null) { Text("Save") } },
@@ -211,3 +216,9 @@ private fun ActionList(selected: ButtonAction?, onSelect: (ButtonAction) -> Unit
         }
     }
 }
+
+@Composable
+private fun CommonWarning() = Text(
+    "Music and calls use this gesture too. While the camera remote is connected it goes to the camera, not to them.",
+    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+)

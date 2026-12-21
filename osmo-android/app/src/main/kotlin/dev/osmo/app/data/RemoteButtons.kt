@@ -107,10 +107,10 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
                     return true
                 }
                 // Transport buttons from Android Auto / Open Headunit and the media notification take the same bindings.
-                override fun onPlay() = onTrigger(Trigger(setOf(KeyEvent.KEYCODE_MEDIA_PLAY), Gesture.TAP))
-                override fun onPause() = onTrigger(Trigger(setOf(KeyEvent.KEYCODE_MEDIA_PAUSE), Gesture.TAP))
-                override fun onSkipToNext() = onTrigger(Trigger(setOf(KeyEvent.KEYCODE_MEDIA_NEXT), Gesture.TAP))
-                override fun onSkipToPrevious() = onTrigger(Trigger(setOf(KeyEvent.KEYCODE_MEDIA_PREVIOUS), Gesture.TAP))
+                override fun onPlay() = perform(ButtonAction.StartRecording)
+                override fun onPause() = perform(ButtonAction.StopRecording)
+                override fun onSkipToNext() = perform(ButtonAction.NextMode)
+                override fun onSkipToPrevious() = perform(ButtonAction.PrevMode)
                 override fun onCustomAction(action: String, extras: android.os.Bundle?) {
                     ButtonAction.fromId(action)?.let { _last.value = it.label; perform(it) }
                 }
@@ -166,7 +166,11 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
         session = null
     }
 
+    private val audio = app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+
     private fun onKey(e: KeyEvent) {
+        // During a call or while ringing the keys are for the call, never for the camera.
+        if (audio.mode != android.media.AudioManager.MODE_NORMAL) { forward(listOf(e)); return }
         when (e.action) {
             KeyEvent.ACTION_DOWN -> engine.key(e.keyCode, true)
             KeyEvent.ACTION_UP -> engine.key(e.keyCode, false)
@@ -176,7 +180,31 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
     private fun onTrigger(t: Trigger) {
         _last.value = describe(t)
         if (_learning.value) { _learned.value = t; _learning.value = false; return }
-        _bindings.value.firstOrNull { it.trigger == t }?.let { perform(it.action) }
+        val binding = _bindings.value.firstOrNull { it.trigger == t }
+        if (binding != null) perform(binding.action) else passThrough(t)
+    }
+
+    /** A gesture nobody bound belongs to the music or call app: hand it back as the same key presses. */
+    private fun passThrough(t: Trigger) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val events = t.keys.flatMap { k ->
+            when (t.gesture) {
+                Gesture.TAP -> List(t.count) { listOf(KeyEvent(now, now, KeyEvent.ACTION_DOWN, k, 0), KeyEvent(now, now, KeyEvent.ACTION_UP, k, 0)) }.flatten()
+                Gesture.LONG -> listOf(
+                    KeyEvent(now, now, KeyEvent.ACTION_DOWN, k, 0),
+                    KeyEvent(now, now, KeyEvent.ACTION_DOWN, k, 1, 0, 0, 0, KeyEvent.FLAG_LONG_PRESS),
+                    KeyEvent(now, now, KeyEvent.ACTION_UP, k, 0),
+                )
+            }
+        }
+        forward(events)
+    }
+
+    /** Send key events on to whichever app would have had them, by stepping out of the way for a moment. */
+    private fun forward(events: List<KeyEvent>) {
+        val s = session ?: return
+        s.isActive = false
+        try { events.forEach(audio::dispatchMediaKeyEvent) } finally { s.isActive = true }
     }
 
     private fun perform(action: ButtonAction) {
