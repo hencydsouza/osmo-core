@@ -116,10 +116,9 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
                 onKey(e)
                 return true
             }
-            // Transport buttons from Android Auto / Open Headunit and the media notification take the same bindings.
-            // The session always reports "playing" (see publish), so the only transport button shown is pause: make both toggle.
-            override fun onPlay() = perform(ButtonAction.ToggleRecord)
-            override fun onPause() = perform(ButtonAction.ToggleRecord)
+            // Transport buttons on Android Auto / Open Headunit and the media card. The session always reports "playing" (see publish),
+            // so the one shown is pause. It only stops: Android Auto may send pause or play by itself, and neither may start a recording.
+            override fun onPause() = perform(ButtonAction.StopRecording)
             override fun onSkipToNext() = perform(ButtonAction.NextMode)
             override fun onSkipToPrevious() = perform(ButtonAction.PrevMode)
             override fun onCustomAction(action: String, extras: android.os.Bundle?) {
@@ -180,6 +179,7 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
             PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
                 .setState(if (grabbers > 0) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, secs * 1000L, if (recording) 1f else 0f)
+                .addCustomAction(ButtonAction.ToggleRecord.id, if (recording) "Stop" else "Record", if (recording) R.drawable.ic_stop else R.drawable.ic_record)
                 .addCustomAction(ButtonAction.SetMode(RemoteMode.VIDEO).id, "Video", R.drawable.ic_videocam)
                 .addCustomAction(ButtonAction.SetMode(RemoteMode.PHOTO).id, "Photo", R.drawable.ic_photo_camera)
                 .build(),
