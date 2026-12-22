@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -58,7 +59,7 @@ private const val MODE_VIDEO: UByte = 1u
 private const val MODE_PHOTO: UByte = 5u
 
 @Composable
-fun RemoteScreen(remote: RemoteControl, onBack: () -> Unit) {
+fun RemoteScreen(remote: RemoteControl, onButtons: () -> Unit, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val state by remote.state.collectAsStateWithLifecycle()
     val perms = buildList {
@@ -74,6 +75,7 @@ fun RemoteScreen(remote: RemoteControl, onBack: () -> Unit) {
         TopAppBar(
             title = { Text("Remote", style = MaterialTheme.typography.titleLarge) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            actions = { IconButton(onClick = onButtons) { Icon(Icons.Filled.Tune, "Button settings") } },
         )
     }) { pad ->
         Column(
@@ -81,6 +83,7 @@ fun RemoteScreen(remote: RemoteControl, onBack: () -> Unit) {
             verticalArrangement = spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            ButtonAccessCard()
             when (val s = state) {
                 is RemoteState.Connected -> Controls(remote, s)
                 is RemoteState.Connecting -> {

@@ -2,6 +2,7 @@
 
 package dev.osmo.app.ui.library
 
+import dev.osmo.app.ui.BusyIcon
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -86,6 +87,9 @@ data class LibraryState(
     val bulk: BulkProgress? = null,
 )
 
+private const val CHECKING_DELETE = "Checking delete"
+private const val DELETING = "Deleting"
+
 data class BulkProgress(val index: Int, val count: Int, val done: Long, val total: Long)
 
 class LibraryViewModel(private val repo: CameraRepository) : ViewModel() {
@@ -112,10 +116,12 @@ class LibraryViewModel(private val repo: CameraRepository) : ViewModel() {
 
     fun planDelete() {
         val paths = _s.value.selected.toList()
+        if (_s.value.busy != null) return
+        _s.update { it.copy(busy = CHECKING_DELETE) }
         viewModelScope.launch {
             runCatching { repo.planDelete(paths) }
-                .onSuccess { p -> _s.update { it.copy(deletePlan = p) } }
-                .onFailure { e -> _s.update { it.copy(message = e.friendly()) } }
+                .onSuccess { p -> _s.update { it.copy(busy = null, deletePlan = p) } }
+                .onFailure { e -> _s.update { it.copy(busy = null, message = e.friendly()) } }
         }
     }
 
@@ -148,11 +154,12 @@ class LibraryViewModel(private val repo: CameraRepository) : ViewModel() {
 
     fun confirmDelete() {
         val paths = _s.value.deletePlan?.map { it.path } ?: return
-        _s.update { it.copy(deletePlan = null, loading = true) }
+        _s.update { it.copy(deletePlan = null, busy = DELETING) }
         viewModelScope.launch {
             runCatching { repo.delete(paths) }
-                .onSuccess { _s.update { it.copy(selected = emptySet(), message = "Deleted ${paths.size}") }; refresh() }
-                .onFailure { e -> _s.update { it.copy(loading = false, message = e.friendly()) } }
+                // Drop them now: the SDK has confirmed they're gone, and re-listing takes seconds.
+                .onSuccess { _s.update { it.copy(busy = null, files = it.files.filter { f -> f.path !in paths }, selected = emptySet(), message = "Deleted ${paths.size}") }; refresh() }
+                .onFailure { e -> _s.update { it.copy(busy = null, message = e.friendly()) } }
         }
     }
 }
@@ -207,7 +214,7 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (MediaFile) -> Unit, onLocal: ()
                     Text(if (b != null) "$label ${b.index + 1} of ${b.count}" else label, style = MaterialTheme.typography.titleSmall)
                     if (b != null && b.total > 0) androidx.compose.material3.LinearWavyProgressIndicator(progress = { b.done.toFloat() / b.total }, Modifier.fillMaxWidth())
                     else androidx.compose.material3.LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-                    TextButton(onClick = vm::cancelBulk) { Text("Cancel") }
+                    if (label != CHECKING_DELETE && label != DELETING) TextButton(onClick = vm::cancelBulk) { Text("Cancel") }
                 }
             }
             androidx.compose.foundation.layout.Row(
@@ -242,10 +249,10 @@ fun LibraryScreen(vm: LibraryViewModel, onOpen: (MediaFile) -> Unit, onLocal: ()
                 ) {
                     val idle = s.busy == null
                     androidx.compose.material3.HorizontalFloatingToolbar(expanded = true) {
-                        IconButton(onClick = vm::downloadSelected, enabled = idle) { Icon(Icons.Filled.Download, "Download selected") }
-                        IconButton(onClick = { vm.starSelected(true) }, enabled = idle) { Icon(Icons.Filled.Star, "Star selected") }
-                        IconButton(onClick = { vm.starSelected(false) }, enabled = idle) { Icon(Icons.Filled.StarBorder, "Un-star selected") }
-                        IconButton(onClick = vm::planDelete, enabled = idle) { Icon(Icons.Filled.Delete, "Delete selected", tint = MaterialTheme.colorScheme.error) }
+                        IconButton(onClick = vm::downloadSelected, enabled = idle) { BusyIcon(s.busy == "Downloading") { Icon(Icons.Filled.Download, "Download selected") } }
+                        IconButton(onClick = { vm.starSelected(true) }, enabled = idle) { BusyIcon(s.busy == "Starring") { Icon(Icons.Filled.Star, "Star selected") } }
+                        IconButton(onClick = { vm.starSelected(false) }, enabled = idle) { BusyIcon(s.busy == "Un-starring") { Icon(Icons.Filled.StarBorder, "Un-star selected") } }
+                        IconButton(onClick = vm::planDelete, enabled = idle) { BusyIcon(s.busy == CHECKING_DELETE || s.busy == DELETING) { Icon(Icons.Filled.Delete, "Delete selected", tint = MaterialTheme.colorScheme.error) } }
                     }
                 }
             }

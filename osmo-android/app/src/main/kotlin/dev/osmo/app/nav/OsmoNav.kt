@@ -30,6 +30,7 @@ import uniffi.osmo_ffi.sdkVersion
 @Serializable data object Local : NavKey
 @Serializable data object Gps : NavKey
 @Serializable data object Remote : NavKey
+@Serializable data object Buttons : NavKey
 @Serializable data class Detail(val path: String, val sizeBytes: Long, val starred: Boolean, val video: Boolean, val storage: Int) : NavKey
 
 private fun Detail.file() = MediaFile(path, sizeBytes.toULong(), starred, if (video) MediaKind.VIDEO else MediaKind.PHOTO, storage.toUByte())
@@ -61,7 +62,11 @@ fun OsmoNav() {
             }
             entry<Remote> {
                 val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as OsmoApp
-                dev.osmo.app.ui.remote.RemoteScreen(app.remote) { backStack.removeLastOrNull() }
+                dev.osmo.app.ui.remote.RemoteScreen(app.remote, onButtons = { backStack.add(Buttons) }) { backStack.removeLastOrNull() }
+            }
+            entry<Buttons> {
+                val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as OsmoApp
+                dev.osmo.app.ui.remote.ButtonsScreen(app.buttons) { backStack.removeLastOrNull() }
             }
             entry<Gps> {
                 val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as OsmoApp

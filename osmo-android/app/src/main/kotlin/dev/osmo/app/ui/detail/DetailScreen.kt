@@ -2,6 +2,7 @@
 
 package dev.osmo.app.ui.detail
 
+import dev.osmo.app.ui.BusyIcon
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -238,7 +239,9 @@ fun DetailScreen(vm: DetailViewModel, active: Boolean = true, position: String =
                         Icon(if (s.starred) Icons.Filled.Star else Icons.Filled.StarBorder, if (s.starred) "Remove favourite" else "Favourite",
                             tint = if (s.starred) scheme.tertiary else scheme.onSurfaceVariant)
                     }
-                    IconButton(onClick = vm::planDelete, enabled = idle) { Icon(Icons.Filled.Delete, "Delete from camera") }
+                    IconButton(onClick = vm::planDelete, enabled = idle) {
+                        BusyIcon(s.busy == "Checking delete" || s.busy == "Deleting") { Icon(Icons.Filled.Delete, "Delete from camera") }
+                    }
                 },
             ) }
         },
