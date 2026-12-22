@@ -83,6 +83,7 @@ fun RemoteScreen(remote: RemoteControl, onButtons: () -> Unit, onBack: () -> Uni
             verticalArrangement = spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            ButtonAccessCard()
             when (val s = state) {
                 is RemoteState.Connected -> Controls(remote, s)
                 is RemoteState.Connecting -> {

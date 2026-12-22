@@ -75,6 +75,7 @@ fun ButtonsScreen(buttons: RemoteButtons, onBack: () -> Unit) {
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = spacedBy(12.dp),
         ) {
+            item { ButtonAccessCard() }
             item {
                 Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer) {
                     Column(Modifier.padding(20.dp), verticalArrangement = spacedBy(4.dp)) {

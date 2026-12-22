@@ -243,34 +243,19 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
         forward(events)
     }
 
-    /** Send key events on to whichever app would have had them, by stepping out of the way for a moment. */
+    /** Send key events straight to the music or call app's session. We keep the buttons the whole time. */
     private fun forward(events: List<KeyEvent>) {
-        val s = session ?: return
-        s.isActive = false
-        lastForward = SystemClock.uptimeMillis()
-        silence?.apply { stop(); release() }; silence = null
-        // Deactivating reaches the system asynchronously: dispatch only after it has taken effect, and take the buttons back later.
-        main.removeCallbacks(reactivate)
-        main.postDelayed({ events.forEach(audio::dispatchMediaKeyEvent) }, 80)
-        main.postDelayed(reactivate, 500)
+        val target = MediaKeyForwarder.target(app) ?: run { _last.value += " (not passed on: no notification access)"; return }
+        events.forEach(target::dispatchMediaButtonEvent)
     }
 
-    private val reactivate = Runnable {
-        val s = session ?: return@Runnable
-        s.isActive = true
-        if (grabbers > 0) startSilence()
-        publish(remote.state.value)
-    }
-
-    // The music app restarts its player a moment after a skip and then outranks our silent track again, so start ours once more
-    // after the last audio change that followed a hand-off. Our own track starting must not retrigger this.
-    private var lastForward = 0L
+    // A music app starting its player (next track, resume) outranks our silent track, so start ours again after any
+    // audio change. Our own track starting must not retrigger this.
     private var lastSilence = 0L
     private val retake = Runnable { if (grabbers > 0) startSilence() }
     private val audioWatch = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
-            val now = SystemClock.uptimeMillis()
-            if (now - lastForward < 8000 && now - lastSilence > 600) { main.removeCallbacks(retake); main.postDelayed(retake, 400) }
+            if (SystemClock.uptimeMillis() - lastSilence > 1000) { main.removeCallbacks(retake); main.postDelayed(retake, 500) }
         }
     }
 
