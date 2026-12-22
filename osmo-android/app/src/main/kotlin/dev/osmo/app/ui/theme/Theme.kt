@@ -1,22 +1,26 @@
 package dev.osmo.app.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 // Palette: my design decision (not in M3). Signal orange on warm ink, like a camera's record light,
 // with a teal secondary for "connected/ok" and a yellow tertiary kept for stars.
-// Fixed brand colours instead of wallpaper-derived dynamic colour so the app looks the same on every phone.
+// Fallback only: Android 12+ uses the system's wallpaper colours (Material You).
 private val Light = lightColorScheme(
     primary = Color(0xFFA13F00), onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFFFDBC9), onPrimaryContainer = Color(0xFF351000),
@@ -66,12 +70,19 @@ private fun osmoTypography(): Typography {
     )
 }
 
-/** M3 Expressive: expressive motion springs, brand colour. */
+/** M3 Expressive: expressive motion springs, dynamic colour where the system has it. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OsmoTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val colors = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        dark -> Dark
+        else -> Light
+    }
     MaterialExpressiveTheme(
-        colorScheme = if (dark) Dark else Light,
+        colorScheme = colors,
         motionScheme = MotionScheme.expressive(),
     ) {
         MaterialTheme(typography = osmoTypography(), content = content)
