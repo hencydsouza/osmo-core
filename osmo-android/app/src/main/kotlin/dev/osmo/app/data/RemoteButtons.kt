@@ -83,6 +83,10 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
 
     // --- settings ---
     fun setBindings(list: List<Binding>) { _bindings.value = list; prefs.edit().putString("bindings", ButtonCodec.encode(list)).apply() }
+    private val _sounds = MutableStateFlow(Sounds(prefs.getBoolean("soundStartStop", true), prefs.getInt("soundTick", Sounds().tickSeconds)))
+    val sounds: StateFlow<Sounds> = _sounds.asStateFlow()
+    fun setSounds(v: Sounds) { _sounds.value = v; prefs.edit().putBoolean("soundStartStop", v.startStop).putInt("soundTick", v.tickSeconds).apply() }
+
     fun setTiming(t: Timing) { _timing.value = t; prefs.edit().putLong("multiTapMs", t.multiTapMs).putLong("longPressMs", t.longPressMs).apply() }
     fun setCycle(modes: List<RemoteMode>) {
         if (modes.isEmpty()) return
@@ -91,6 +95,7 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
     }
     fun resetDefaults() {
         _bindings.value = ButtonCodec.defaults; _timing.value = Timing(); _cycle.value = listOf(RemoteMode.VIDEO, RemoteMode.PHOTO)
+        _sounds.value = Sounds()
         prefs.edit().clear().apply()
     }
     fun startLearning() { _learned.value = null; _learning.value = true }
@@ -102,7 +107,6 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var watch: Job? = null
 
-    /** Start listening for media buttons. Pair every call with [release]. */
     private var silence: AudioTrack? = null
 
     private fun buildSession(): MediaSession = MediaSession(app, "osmo-remote").apply {
@@ -126,13 +130,20 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
         isActive = true
     }
 
-    fun acquire() {
-        if (holders++ > 0) return
-        session = buildSession()
-        startSilence()
-        audio.registerAudioPlaybackCallback(audioWatch, main)
+    private var grabbers = 0
+
+    /**
+     * Open the media session. With [grab] it also takes the media buttons (remote mode, the Buttons screen); without it
+     * (Android Auto only showing the session) music keeps them. Pair every call with [release] using the same [grab].
+     */
+    fun acquire(grab: Boolean = true) {
+        if (holders++ == 0) {
+            session = buildSession()
+            audio.registerAudioPlaybackCallback(audioWatch, main)
+            watch = scope.launch { remote.state.collect { publish(it) } }
+        }
+        if (grab && grabbers++ == 0) startSilence()
         publish(remote.state.value)
-        watch = scope.launch { remote.state.collect { publish(it) } }
     }
 
 
@@ -168,7 +179,7 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
         session?.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
-                .setState(PlaybackState.STATE_PLAYING, secs * 1000L, if (recording) 1f else 0f)
+                .setState(if (grabbers > 0) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, secs * 1000L, if (recording) 1f else 0f)
                 .addCustomAction(ButtonAction.SetMode(RemoteMode.VIDEO).id, "Video", R.drawable.ic_videocam)
                 .addCustomAction(ButtonAction.SetMode(RemoteMode.PHOTO).id, "Photo", R.drawable.ic_photo_camera)
                 .build(),
@@ -185,12 +196,15 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
 
     val token: MediaSession.Token? get() = session?.sessionToken
 
-    fun release() {
-        if (holders == 0 || --holders > 0) return
+    fun release(grab: Boolean = true) {
+        if (holders == 0) return
+        if (grab && grabbers > 0 && --grabbers == 0) {
+            silence?.apply { stop(); release() }
+            silence = null
+        }
+        if (--holders > 0) { publish(remote.state.value); return }
         watch?.cancel(); watch = null
         audio.unregisterAudioPlaybackCallback(audioWatch)
-        silence?.apply { stop(); release() }
-        silence = null
         session?.apply { isActive = false; release() }
         session = null
     }
@@ -244,7 +258,7 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
     private val reactivate = Runnable {
         val s = session ?: return@Runnable
         s.isActive = true
-        startSilence()
+        if (grabbers > 0) startSilence()
         publish(remote.state.value)
     }
 
@@ -252,7 +266,7 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
     // after the last audio change that followed a hand-off. Our own track starting must not retrigger this.
     private var lastForward = 0L
     private var lastSilence = 0L
-    private val retake = Runnable { if (session != null) startSilence() }
+    private val retake = Runnable { if (grabbers > 0) startSilence() }
     private val audioWatch = object : AudioManager.AudioPlaybackCallback() {
         override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
             val now = SystemClock.uptimeMillis()

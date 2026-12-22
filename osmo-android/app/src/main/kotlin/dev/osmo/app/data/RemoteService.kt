@@ -29,6 +29,8 @@ class RemoteService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private var player: CuePlayer? = null
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as OsmoApp
         when (intent?.action) {
@@ -38,13 +40,19 @@ class RemoteService : Service() {
         }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Camera remote", NotificationManager.IMPORTANCE_LOW))
-        if (!listening) { app.buttons.acquire(); listening = true }
+        // Notification buttons start this service again; only the first start may collect, or every cue would play twice.
+        val first = !listening
+        if (first) { app.buttons.acquire(); listening = true }
         startForeground(ID, notification(app.remote.state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        scope.launch {
+        if (first) scope.launch {
+            val cues = CuePlayer(this@RemoteService).also { player = it }
             app.remote.state.collect { s ->
                 when (s) {
                     is RemoteState.Idle, is RemoteState.Failed -> stopSelf()
-                    else -> nm.notify(ID, notification(s))
+                    else -> {
+                        nm.notify(ID, notification(s))
+                        (s as? RemoteState.Connected)?.status?.let { cues.onStatus(it.recording, it.recordSeconds.toInt(), app.buttons.sounds.value) }
+                    }
                 }
             }
         }
@@ -96,6 +104,7 @@ class RemoteService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        player?.release()
         if (listening) (application as OsmoApp).buttons.release()
     }
 

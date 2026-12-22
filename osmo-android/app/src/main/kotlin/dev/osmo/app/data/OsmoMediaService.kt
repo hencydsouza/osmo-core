@@ -14,7 +14,7 @@ class OsmoMediaService : MediaBrowserService() {
     override fun onCreate() {
         super.onCreate()
         val buttons = (application as OsmoApp).buttons
-        buttons.acquire()
+        buttons.acquire(grab = false)
         sessionToken = buttons.token
     }
 
@@ -23,7 +23,7 @@ class OsmoMediaService : MediaBrowserService() {
     override fun onLoadChildren(parentId: String, result: Result<MutableList<MediaBrowser.MediaItem>>) = result.sendResult(mutableListOf())
 
     override fun onDestroy() {
-        (application as OsmoApp).buttons.release()
+        (application as OsmoApp).buttons.release(grab = false)
         super.onDestroy()
     }
 }

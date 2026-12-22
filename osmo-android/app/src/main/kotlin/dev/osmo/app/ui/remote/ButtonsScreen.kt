@@ -28,6 +28,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -58,6 +59,7 @@ fun ButtonsScreen(buttons: RemoteButtons, onBack: () -> Unit) {
     val bindings by buttons.bindings.collectAsStateWithLifecycle()
     val timing by buttons.timing.collectAsStateWithLifecycle()
     val cycle by buttons.cycle.collectAsStateWithLifecycle()
+    val sounds by buttons.sounds.collectAsStateWithLifecycle()
     val last by buttons.last.collectAsStateWithLifecycle()
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Binding?>(null) }
@@ -143,6 +145,25 @@ fun ButtonsScreen(buttons: RemoteButtons, onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
+            }
+            item { Text("Sounds while connected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp)) }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Beep when recording starts and stops", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = sounds.startStop, onCheckedChange = { buttons.setSounds(sounds.copy(startStop = it)) })
+                }
+            }
+            item {
+                Text("Tick while recording", style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = spacedBy(8.dp)) {
+                    listOf(0, 10, 30, 60).forEach { n ->
+                        FilterChip(
+                            selected = sounds.tickSeconds == n,
+                            onClick = { buttons.setSounds(sounds.copy(tickSeconds = n)) },
+                            label = { Text(if (n == 0) "Off" else "Every $n s") },
+                        )
+                    }
+                }
             }
             item { TextButton(onClick = buttons::resetDefaults, Modifier.padding(top = 16.dp)) { Text("Reset to defaults") } }
         }
