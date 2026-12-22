@@ -5,8 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadata
 import android.media.session.MediaSession
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
+import android.media.AudioTrack
 import android.media.session.PlaybackState
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -97,29 +103,49 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
     private var watch: Job? = null
 
     /** Start listening for media buttons. Pair every call with [release]. */
+    private var silence: AudioTrack? = null
+
+    private fun buildSession(): MediaSession = MediaSession(app, "osmo-remote").apply {
+        setCallback(object : MediaSession.Callback() {
+            override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+                val e = IntentCompat.getParcelableExtra(mediaButtonIntent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) ?: return false
+                onKey(e)
+                return true
+            }
+            // Transport buttons from Android Auto / Open Headunit and the media notification take the same bindings.
+            // The session always reports "playing" (see publish), so the only transport button shown is pause: make both toggle.
+            override fun onPlay() = perform(ButtonAction.ToggleRecord)
+            override fun onPause() = perform(ButtonAction.ToggleRecord)
+            override fun onSkipToNext() = perform(ButtonAction.NextMode)
+            override fun onSkipToPrevious() = perform(ButtonAction.PrevMode)
+            override fun onCustomAction(action: String, extras: android.os.Bundle?) {
+                ButtonAction.fromId(action)?.let { _last.value = it.label; perform(it) }
+            }
+        }, main)
+        // Android sends media buttons to the session that is "playing", so claim that state.
+        isActive = true
+    }
+
     fun acquire() {
         if (holders++ > 0) return
-        session = MediaSession(app, "osmo-remote").apply {
-            setCallback(object : MediaSession.Callback() {
-                override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
-                    val e = IntentCompat.getParcelableExtra(mediaButtonIntent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) ?: return false
-                    onKey(e)
-                    return true
-                }
-                // Transport buttons from Android Auto / Open Headunit and the media notification take the same bindings.
-                override fun onPlay() = perform(ButtonAction.StartRecording)
-                override fun onPause() = perform(ButtonAction.StopRecording)
-                override fun onSkipToNext() = perform(ButtonAction.NextMode)
-                override fun onSkipToPrevious() = perform(ButtonAction.PrevMode)
-                override fun onCustomAction(action: String, extras: android.os.Bundle?) {
-                    ButtonAction.fromId(action)?.let { _last.value = it.label; perform(it) }
-                }
-            }, main)
-            // Android sends media buttons to the session that is "playing", so claim that state.
-            isActive = true
-        }
+        session = buildSession()
+        startSilence()
+        audio.registerAudioPlaybackCallback(audioWatch, main)
         publish(remote.state.value)
         watch = scope.launch { remote.state.collect { publish(it) } }
+    }
+
+
+    /** Android hands media buttons to the app that most recently started playing audio, so a session alone loses to any music app.
+     *  Loop half a second of silence (no audio focus requested, so the music keeps playing). A fresh track counts as the newest player. */
+    private fun startSilence() {
+        lastSilence = SystemClock.uptimeMillis()
+        silence?.apply { stop(); release() }
+        silence = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(8000).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(8000).setTransferMode(AudioTrack.MODE_STATIC).build()
+            .apply { write(ByteArray(8000), 0, 8000); setLoopPoints(0, 4000, -1); play() }
     }
 
     /** Shows the camera's status and transport buttons on whatever displays media sessions: notification, lock screen, Android Auto. */
@@ -138,11 +164,11 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
             RemoteState.Idle -> "Not connected" to "Open Osmo and connect the remote"
         }
         session?.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title).putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle).build())
-        // Paused while idle, so the play button starts a recording; playing while recording, so pause stops it.
+        // Always "playing": Android gives media buttons to the playing session, and a paused one loses them to any music app.
         session?.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)
-                .setState(if (recording) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, secs * 1000L, if (recording) 1f else 0f)
+                .setState(PlaybackState.STATE_PLAYING, secs * 1000L, if (recording) 1f else 0f)
                 .addCustomAction(ButtonAction.SetMode(RemoteMode.VIDEO).id, "Video", R.drawable.ic_videocam)
                 .addCustomAction(ButtonAction.SetMode(RemoteMode.PHOTO).id, "Photo", R.drawable.ic_photo_camera)
                 .build(),
@@ -162,6 +188,9 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
     fun release() {
         if (holders == 0 || --holders > 0) return
         watch?.cancel(); watch = null
+        audio.unregisterAudioPlaybackCallback(audioWatch)
+        silence?.apply { stop(); release() }
+        silence = null
         session?.apply { isActive = false; release() }
         session = null
     }
@@ -204,7 +233,31 @@ class RemoteButtons(private val app: Application, private val remote: RemoteCont
     private fun forward(events: List<KeyEvent>) {
         val s = session ?: return
         s.isActive = false
-        try { events.forEach(audio::dispatchMediaKeyEvent) } finally { s.isActive = true }
+        lastForward = SystemClock.uptimeMillis()
+        silence?.apply { stop(); release() }; silence = null
+        // Deactivating reaches the system asynchronously: dispatch only after it has taken effect, and take the buttons back later.
+        main.removeCallbacks(reactivate)
+        main.postDelayed({ events.forEach(audio::dispatchMediaKeyEvent) }, 80)
+        main.postDelayed(reactivate, 500)
+    }
+
+    private val reactivate = Runnable {
+        val s = session ?: return@Runnable
+        s.isActive = true
+        startSilence()
+        publish(remote.state.value)
+    }
+
+    // The music app restarts its player a moment after a skip and then outranks our silent track again, so start ours once more
+    // after the last audio change that followed a hand-off. Our own track starting must not retrigger this.
+    private var lastForward = 0L
+    private var lastSilence = 0L
+    private val retake = Runnable { if (session != null) startSilence() }
+    private val audioWatch = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastForward < 8000 && now - lastSilence > 600) { main.removeCallbacks(retake); main.postDelayed(retake, 400) }
+        }
     }
 
     private fun perform(action: ButtonAction) {
